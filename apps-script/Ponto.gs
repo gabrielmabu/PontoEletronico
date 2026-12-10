@@ -206,6 +206,7 @@ function baterPonto_(c, dados, origem) {
 
     if (motivo) {
       log_(c.login, 'BATIDA_RECUSADA', motivo + (totem ? ' (totem)' : ''));
+      _erroJaRegistrado = true;   // já está na aba Batidas (tela Recusadas)
       var msg = motivo;
       if (motivo === 'Rosto não reconhecido') msg = totem ? 'Não reconheci o seu rosto. Veja se tocou na SUA foto e tente de novo.'
         : 'Rosto não reconhecido. Tente de novo com mais luz, olhando para a câmera.';

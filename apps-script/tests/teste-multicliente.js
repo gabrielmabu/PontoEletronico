@@ -59,7 +59,7 @@ const ctx = {
   ContentService: { createTextOutput: s => ({ txt: s, setMimeType() { return this; } }), MimeType: { JSON: 'json' } }
 };
 vm.createContext(ctx);
-['Util.gs', 'Auth.gs', 'Clientes.gs', 'Contatos.gs', 'Marca.gs', 'Api.gs'].forEach(f => vm.runInContext(fs.readFileSync(SRC + f, 'utf8'), ctx, { filename: f }));
+['Util.gs', 'Auth.gs', 'Clientes.gs', 'Contatos.gs', 'Marca.gs', 'ErrosApp.gs', 'Api.gs'].forEach(f => vm.runInContext(fs.readFileSync(SRC + f, 'utf8'), ctx, { filename: f }));
 const run = s => vm.runInContext(s, ctx);
 ctx.__post = o => JSON.parse(run('doPost({ postData: { contents: ' + JSON.stringify(JSON.stringify(o)) + ' } })').txt);
 
@@ -135,6 +135,30 @@ T('token assinado vale mesmo sem cache', ctx.__post({ c: r2.id, fn: 'apiEu', arg
 T('token assinado não vale em outro cliente', !ctx.__post({ c: r3.id, fn: 'apiEu', args: [lv.dados.token] }).ok);
 const adulterado = lv.dados.token.replace(/.([^.]+)./, (m, d) => '.' + d.slice(0, -2) + (d.slice(-2) === 'AA' ? 'BB' : 'AA') + '.');
 T('token adulterado é recusado', !ctx.__post({ c: r2.id, fn: 'apiEu', args: [adulterado] }).ok);
+// --- erros do aparelho (aba ErrosApp)
+const abaErros = () => livros['R'.repeat(30)].getSheetByName('ErrosApp');
+const agoraMs = Date.now();
+const e1 = ctx.__post({ c: r2.id, fn: 'apiRegistrarErros', args: [[
+  { k: 'a1', quando: agoraMs - 3600e3, acao: 'BATER_PONTO', tipo: 'SAIDA', erro: 'Sem internet. Conecte-se e tente de novo.', semInternet: true, login: 'maria', nome: 'Maria', origem: 'TOTEM' },
+  { k: 'a2', quando: agoraMs, acao: 'CAMERA', erro: '=HYPERLINK("x")', login: 'x', nome: 'Fulano' },
+  { k: 'a3', acao: 'vazio' }
+], lv.dados.token] });
+T('erros do aparelho: grava, ignora item vazio e devolve todas as chaves', e1.ok && e1.dados.join() === 'a1,a2,a3' && abaErros().getLastRow() === 3);
+const cabE = abaErros().d[0], lE = abaErros().d[1], lE2 = abaErros().d[2];
+T('erros do aparelho: guarda a hora do aparelho e o "sem internet"', lE[cabE.indexOf('data_hora_aparelho')] instanceof Date && lE[cabE.indexOf('sem_internet')] === 'SIM' && lE[cabE.indexOf('origem')] === 'TOTEM' && lE[cabE.indexOf('lado')] === 'APARELHO');
+T('erros do aparelho: texto que parece fórmula é neutralizado', String(lE2[cabE.indexOf('erro')]).charAt(0) === "'");
+T('erros do aparelho: com token, o nome vem do servidor (não do aparelho); no totem vale o nome tocado', lE2[cabE.indexOf('usuario')] === 'admin' && lE[cabE.indexOf('usuario')] === 'maria');
+T('erros do aparelho: lista inválida é recusada', !ctx.__post({ c: r2.id, fn: 'apiRegistrarErros', args: ['x'] }).ok);
+const muitos = Array.from({ length: 50 }, (_, i) => ({ k: 'm' + i, erro: 'e' + i }));
+const e2 = ctx.__post({ c: r2.id, fn: 'apiRegistrarErros', args: [muitos] });   // sem token (antes do login)
+T('erros do aparelho: no máximo 30 por chamada', e2.ok && e2.dados.length === 30 && abaErros().getLastRow() === 33);
+run("_cliente = " + JSON.stringify(r2.id) + "; _erroJaRegistrado = false; registrarErroServidor_('apiBaterPonto', ['token-ruim', { tipo: 'ENTRADA' }], 'Sistema ocupado, tente de novo em alguns segundos.')");
+T('erro do servidor numa batida vai para a aba (lado SERVIDOR)', abaErros().getLastRow() === 34 && abaErros().d[33][cabE.indexOf('lado')] === 'SERVIDOR' && abaErros().d[33][cabE.indexOf('tipo')] === 'ENTRADA');
+run("_erroJaRegistrado = true; registrarErroServidor_('apiBaterPonto', [], 'Rosto não reconhecido'); _erroJaRegistrado = false; registrarErroServidor_('apiAdminPainel', [], 'x'); _cliente = ''");
+T('recusa de rosto/raio e funções fora do ponto não duplicam na aba', abaErros().getLastRow() === 34);
+const ea = ctx.__post({ c: r2.id, fn: 'apiAdminErrosApp', args: [lv.dados.token, 30] });
+T('admin lê os erros, mais novos primeiro, e vê quando chegou atrasado', ea.ok && ea.dados.length === 33 && ea.dados[0].lado === 'SERVIDOR' && ea.dados[ea.dados.length - 1].chegou !== '' && ea.dados[ea.dados.length - 1].semInternet === true);
+T('só o admin lê os erros', !ctx.__post({ c: r2.id, fn: 'apiAdminErrosApp', args: ['', 30] }).ok);
 const colB = livros['R'.repeat(30)].getSheetByName('Colaboradores'), iSalt = colB.d[0].indexOf('senha_salt');
 colB.d[1][iSalt] = 'novosal-trocado'; Object.keys(cacheMap).forEach(k => delete cacheMap[k]);
 T('trocar a senha (sal) derruba o token na hora', !ctx.__post({ c: r2.id, fn: 'apiEu', args: [lv.dados.token] }).ok);

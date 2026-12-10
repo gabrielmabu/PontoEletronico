@@ -709,6 +709,9 @@
   <div class="card at hide" id="at-recusadas">
     <h2>Batidas recusadas (30 dias)</h2>
     <div class="scroll"><table id="rTab"></table></div>
+    <h2 style="margin-top:28px">Erros nos aparelhos (30 dias)</h2>
+    <p class="mut">Tentativas que não chegaram a virar batida: sem internet, câmera, GPS, servidor ocupado... Sem internet, o aparelho guarda o erro e envia quando a conexão volta. Use a hora da tentativa para lançar o ajuste.</p>
+    <div class="scroll"><table id="errTab"></table></div>
   </div>
 
   <div class="card at hide" id="at-fechamento">
@@ -880,20 +883,91 @@ function esc(s) { return String(s == null ? '' : s).replace(/[&<>"]/g, function 
 
 /** Chama o servidor (Apps Script) como Promise, via fetch. */
 var API_URL = 'https://script.google.com/macros/s/AKfycbzjST21YKpX_8SPxxPHiqwtRPIycI9dkZfj2539kxcJ-NmrcBtjVdIpeVvupgJfmq3H/exec';
+/** Bater ponto não fica "Registrando..." para sempre quando a internet está ruim. */
+var API_TEMPO_LIMITE = { apiBaterPonto: 60000, apiTotemBater: 60000 };
+function erroRede(txt) { return Object.assign(new Error(txt), { semRede: true }); }
 function api(fn) {
   var args = Array.prototype.slice.call(arguments, 1);
-  if (!navigator.onLine) return Promise.reject(new Error('Sem internet. Conecte-se e tente de novo.'));
-  return fetch(API_URL, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify(CLIENTE ? { fn: fn, args: args, c: CLIENTE } : { fn: fn, args: args }) })
+  if (!navigator.onLine) return Promise.reject(erroRede('Sem internet. Conecte-se e tente de novo.'));
+  var ctrl = API_TEMPO_LIMITE[fn] && window.AbortController ? new AbortController() : null, estouro = false;
+  var timer = ctrl ? setTimeout(function () { estouro = true; ctrl.abort(); }, API_TEMPO_LIMITE[fn]) : null;
+  return fetch(API_URL, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify(CLIENTE ? { fn: fn, args: args, c: CLIENTE } : { fn: fn, args: args }), signal: ctrl ? ctrl.signal : undefined })
     .then(function (r) { return r.json(); })
     .then(function (r) {
-      if (r.ok) return r.dados;
+      clearTimeout(timer);
+      if (r.ok) { enviarErros(); return r.dados; }   // tem internet: aproveita para mandar erros guardados
       var m = r.erro || 'Erro desconhecido.';
       if (m.indexOf('SESSAO_EXPIRADA') >= 0) { sair(true); m = 'Sua sessão expirou. Entre de novo.'; }
-      throw new Error(m);
-    }, function () { throw new Error('Não consegui falar com o servidor. Verifique a internet.'); });
+      throw Object.assign(new Error(m), { doServidor: true, fn: fn });
+    }, function () {
+      clearTimeout(timer);
+      throw erroRede(estouro ? 'A internet está muito lenta e o servidor não respondeu. Tente de novo.'
+        : 'Não consegui falar com o servidor. Verifique a internet.');
+    });
 }
 
+// ---------- Registro de erros (fica guardado no aparelho até ter internet) ----------
+// Vai para a aba ErrosApp da planilha; o admin vê em Recusadas. Erros que o próprio servidor já anota
+// (recusa de rosto/raio, erros nas funções de ponto, senha errada) não são repetidos aqui.
+var APP_VERSAO = 'ponto-v29';
+var ERROS = { enviando: false, vistos: {}, max: 100 };
+var ERROS_SERVIDOR_ANOTA = { apiBaterPonto: 1, apiTotemBater: 1, apiCadastrarRosto: 1, apiTotemEstado: 1, apiLogin: 1 };
+var TELA = '';
+function filaErros() { try { return JSON.parse(ler('errosApp') || '[]') || []; } catch (e) { return []; } }
+/** Anota um erro. extra: { tipo, login, nome, origem }. Devolve true se for erro de internet. */
+function registrarErro(acao, e, extra) {
+  try {
+    if (!e || e.cancelado) return false;
+    var semRede = !!e.semRede || !navigator.onLine;
+    if (e.doServidor && ERROS_SERVIDOR_ANOTA[e.fn]) return semRede;
+    var m = String(e.message || e).slice(0, 500);
+    if (!m) return semRede;
+    var u = S.usuario || {}, agora = Date.now();
+    var item = Object.assign({
+      k: agora.toString(36) + Math.random().toString(36).slice(2, 7), quando: agora, acao: acao, erro: m, semInternet: semRede,
+      login: u.login || ler('ultimoLogin') || '', nome: u.nome || '', origem: ler('totem') ? 'TOTEM' : 'APP',
+      tela: TELA, versao: APP_VERSAO, aparelho: navigator.userAgent
+    }, extra || {});
+    // Mesmo erro repetido: tentativa de ponto conta de novo depois de 30 s; o resto, depois de 10 min.
+    var chave = item.acao + '|' + item.erro + '|' + item.login + '|' + item.nome;
+    if (agora - (ERROS.vistos[chave] || 0) < (/BATER/.test(acao) ? 30000 : 600000)) return semRede;
+    ERROS.vistos[chave] = agora;
+    var fila = filaErros(); fila.push(item);
+    if (fila.length > ERROS.max) fila = fila.slice(-ERROS.max);
+    guardar('errosApp', JSON.stringify(fila));
+    setTimeout(enviarErros, 50);
+    return semRede;
+  } catch (x) { return false; }
+}
+function enviarErros() {
+  if (ERROS.enviando || !navigator.onLine) return;
+  var lote = filaErros().slice(0, 30);
+  if (!lote.length) return;
+  ERROS.enviando = true;
+  var corpo = { fn: 'apiRegistrarErros', args: [lote, S.token || ''] }; if (CLIENTE) corpo.c = CLIENTE;
+  fetch(API_URL, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify(corpo) })
+    .then(function (r) { return r.json(); })
+    .then(function (r) {
+      ERROS.enviando = false;
+      if (!r.ok || !Array.isArray(r.dados)) return;
+      var foram = {}; r.dados.forEach(function (k) { foram[k] = 1; });
+      var resto = filaErros().filter(function (x) { return !foram[x.k]; });
+      guardar('errosApp', resto.length ? JSON.stringify(resto) : null);
+      if (resto.length && r.dados.length) setTimeout(enviarErros, 1000);
+    }, function () { ERROS.enviando = false; });
+}
+/** Hora curta para mostrar na mensagem ("anotamos às 17:02"). */
+function horaAgora() { var d = new Date(); return ('0' + d.getHours()).slice(-2) + ':' + ('0' + d.getMinutes()).slice(-2); }
+function msgSemRede(m) { return m + ' A tentativa das ' + horaAgora() + ' ficou anotada para a gerente conferir.'; }
+window.addEventListener('online', function () { setTimeout(enviarErros, 2000); });
+setInterval(enviarErros, 120000);
+window.addEventListener('error', function (ev) {
+  if (!ev || !ev.message || !ev.filename || ev.filename.indexOf(location.origin) !== 0) return;   // só erros do próprio app
+  registrarErro('ERRO_JS', new Error(ev.message + ' (' + String(ev.filename || '').split('/').pop() + ':' + ev.lineno + ')'));
+});
+
 function ir(tela) {
+  TELA = tela;
   document.body.classList.toggle('tela-login', tela === 'login');
   document.body.classList.toggle('tela-admin', tela === 'admin');
   document.body.classList.toggle('tela-totem', tela === 'totem');
@@ -939,7 +1013,7 @@ function carregarListaLogin() {
   try { var c = JSON.parse(ler('listaLogin') || 'null'); if (c) preencherLogin(c); } catch (x) {}   // aparece na hora; atualiza em seguida
   api('apiListaLogin').then(function (l) {
     listaCarregada = true; guardar('listaLogin', JSON.stringify(l)); preencherLogin(l);
-  }).catch(function (e) { msg('lMsg', e.message); });
+  }).catch(function (e) { registrarErro('ABRIR_LOGIN', e); msg('lMsg', e.message); });
 }
 function entrar() {
   msg('lMsg');
@@ -951,7 +1025,7 @@ function entrar() {
     if (r.usuario && r.usuario.login !== 'admin') carregarFace().catch(function () {});
     el('lSenha').value = '';
     carregando(); rotear();
-  }).catch(function (e) { carregando(); msg('lMsg', e.message); });
+  }).catch(function (e) { carregando(); registrarErro('LOGIN', e, { login: el('lLogin').value }); msg('lMsg', e.message); });
 }
 el('lSenha').addEventListener('keydown', function (e) { if (e.key === 'Enter') entrar(); });
 
@@ -1129,7 +1203,7 @@ function obterRosto(titulo, opts) {
       capturarFoto().then(function (c) {
         el('camStatus').textContent = 'Analisando...';
         return descritorDe(c).then(function (d) { CAM && CAM.fim({ canvas: c, descritor: d, angulo: 0 }); });
-      }).catch(function (e) { el('camStatus').textContent = e.message; });
+      }).catch(function (e) { registrarErro('CAMERA', e); el('camStatus').textContent = e.message; });
     };
     var mostrarNativa = function (txt) { el('camStatus').textContent = txt; el('camNativa').classList.remove('hide'); };
     var falhaAoVivo = function (txt) {   // lembra neste aparelho para não mostrar tela preta de novo
@@ -1146,7 +1220,7 @@ function obterRosto(titulo, opts) {
     }
     // Vigia: se em 6 s a imagem não aparecer (tela preta / permissão travada), cai no plano B.
     var vigia = setTimeout(function () {
-      if (!terminou && !video.videoWidth) falhaAoVivo('A câmera não abriu aqui. Use a câmera do celular.');
+      if (!terminou && !video.videoWidth) { registrarErro('CAMERA', new Error('Câmera ao vivo ficou preta (6 s)')); falhaAoVivo('A câmera não abriu aqui. Use a câmera do celular.'); }
     }, 6000);
     Promise.all([
       navigator.mediaDevices.getUserMedia({ video: { facingMode: 'user', width: { ideal: 640 }, height: { ideal: 480 } }, audio: false }),
@@ -1167,6 +1241,7 @@ function obterRosto(titulo, opts) {
     }).catch(function (e) {
       if (terminou) return;
       clearTimeout(vigia);
+      registrarErro('CAMERA', new Error('Câmera ao vivo não abriu: ' + ((e && (e.name || e.message)) || 'erro')));
       falhaAoVivo(e && e.name === 'NotAllowedError'
         ? 'A câmera ao vivo foi bloqueada. Use a câmera do celular.'
         : 'Não foi possível abrir a câmera aqui. Use a câmera do celular.');
@@ -1315,13 +1390,13 @@ function tirarFotoCadastro() {
     el('f' + i).innerHTML = '<img src="' + r.canvas.toDataURL('image/jpeg', 0.6) + '">';
     if (S.fotosCad.length >= 3) { el('bFoto').classList.add('hide'); el('bSalvarRosto').classList.remove('hide'); }
     else el('bFoto').textContent = 'Tirar foto ' + (S.fotosCad.length + 1) + (S.fotosCad.length === 1 ? ' (leve giro para um lado)' : ' (para o outro lado)');
-  }).catch(function (e) { if (!e.cancelado) msg('rMsg', e.message); });
+  }).catch(function (e) { registrarErro('CADASTRO_ROSTO', e); if (!e.cancelado) msg('rMsg', e.message); });
 }
 
 function salvarRosto() {
   carregando('Salvando cadastro...');
   api('apiCadastrarRosto', S.token, S.fotosCad, S.miniCad || '').then(function (u) { S.usuario = u; carregando(); rotear(); })
-    .catch(function (e) { carregando(); msg('rMsg', e.message); });
+    .catch(function (e) { carregando(); registrarErro('CADASTRO_ROSTO', e); msg('rMsg', e.message); });
 }
 
 // ---------- Ponto ----------
@@ -1348,7 +1423,7 @@ function carregarEstado() {
       }).join('') + '</select>';
     }
     carregarFace().catch(function () {});
-  }).catch(function (e) { msg('pMsg', e.message); });
+  }).catch(function (e) { registrarErro('ABRIR_PONTO', e); msg('pMsg', e.message); });
   if (!relogioTimer) relogioTimer = setInterval(function () {
     var d = new Date(); el('pRelogio').textContent = ('0' + d.getHours()).slice(-2) + ':' + ('0' + d.getMinutes()).slice(-2) + ':' + ('0' + d.getSeconds()).slice(-2);
   }, 1000);
@@ -1399,7 +1474,11 @@ function bater() {
     vibrar([30, 60, 30]);
     el('pComprovante').scrollIntoView({ behavior: 'smooth', block: 'center' });
     carregarEstado();
-  }).catch(function (e) { carregando(); if (!e.cancelado) msg('pMsg', e.message); });
+  }).catch(function (e) {
+    carregando(); if (e.cancelado) return;
+    var semRede = registrarErro('BATER_PONTO', e, { tipo: tipo });
+    msg('pMsg', semRede ? msgSemRede(e.message) : e.message);
+  });
 }
 
 // ---------- Histórico ----------
@@ -2229,6 +2308,22 @@ function carregarRecusadas() {
           (r.selfie ? '<a href="' + esc(r.selfie) + '" target="_blank">ver</a>' : '') + '</td></tr>';
       }).join('') : '<tr><td colspan="5" class="mut">Nenhuma batida recusada.</td></tr>');
   }).catch(function (e) { msg('aMsg', e.message); });
+  carregarErrosApp();
+}
+
+var ACAO_ERRO = { BATER_PONTO: 'Bater ponto', TOTEM_BATER: 'Bater ponto (totem)', TOTEM_LISTA: 'Abrir totem', CADASTRO_ROSTO: 'Cadastro do rosto',
+  ABRIR_PONTO: 'Abrir tela do ponto', ABRIR_LOGIN: 'Abrir login', LOGIN: 'Entrar', CAMERA: 'Câmera', ERRO_JS: 'Falha no app',
+  apiBaterPonto: 'Bater ponto', apiTotemBater: 'Bater ponto (totem)', apiCadastrarRosto: 'Cadastro do rosto', apiTotemEstado: 'Abrir totem' };
+function carregarErrosApp() {
+  el('errTab').innerHTML = '<tr><td class="mut">Carregando...</td></tr>';
+  api('apiAdminErrosApp', S.token, 30).then(function (l) {
+    el('errTab').innerHTML = '<tr><th>Tentativa</th><th>Nome</th><th>Onde</th><th>O que fazia</th><th>Erro</th><th>Internet</th></tr>' +
+      (l.length ? l.map(function (r) {
+        return '<tr><td>' + esc(r.quando) + (r.chegou ? '<br><span class="mut">chegou ' + esc(r.chegou) + '</span>' : '') + '</td><td>' + esc(r.nome || '—') + '</td><td>' +
+          (r.origem === 'TOTEM' ? 'Tablet da loja' : 'Celular') + '</td><td>' + esc(ACAO_ERRO[r.acao] || r.acao) + (r.tipo ? ' · ' + esc(r.tipo) : '') +
+          '</td><td>' + esc(r.erro) + '</td><td>' + (r.semInternet ? '<b>Sem internet</b>' : 'ok') + '</td></tr>';
+      }).join('') : '<tr><td colspan="6" class="mut">Nenhum erro registrado.</td></tr>');
+  }).catch(function (e) { el('errTab').innerHTML = '<tr><td class="mut">' + esc(e.message) + '</td></tr>'; });
 }
 
 function fechamento() {
@@ -3346,7 +3441,7 @@ var TOUR = [
   { t: 'Dia a dia · Tratamento', ir: tourIr('tratamento'),
     p: function () { return 'Pedidos de abono que a equipe faz pelo app (atestado, consulta, esquecimento). Você <b>aprova ou recusa</b> com um toque e o ajuste já entra no espelho. O número no menu mostra quantos estão esperando.'; } },
   { t: 'Dia a dia · Recusadas', ir: tourIr('recusadas'),
-    p: function () { return 'Batidas que o app <b>não aceitou</b> nos últimos 30 dias: rosto que não conferiu ou pessoa fora do raio da loja. Se for sempre a mesma pessoa, refaça o cadastro do rosto ou revise o raio.'; } },
+    p: function () { return 'Batidas que o app <b>não aceitou</b> nos últimos 30 dias: rosto que não conferiu ou pessoa fora do raio da loja. Se for sempre a mesma pessoa, refaça o cadastro do rosto ou revise o raio. Logo abaixo ficam os <b>erros nos aparelhos</b> (sem internet, câmera...), com a hora da tentativa.'; } },
   { t: 'Dia a dia · Ajustar ponto', ir: tourIr('ajuste'),
     p: function () { return 'Para lançar à mão: batida esquecida, atestado, folga, abono de horas. Escolha <b>o que você quer fazer</b> e o app explica o efeito antes de salvar. A batida original <b>nunca é apagada</b>: fica registrada no Log com a sua justificativa.'; } },
   // 3. Fechar o mês
@@ -3462,7 +3557,7 @@ function totemCarregar() {
     if (r.empresa) el('tit').textContent = r.empresa;
     guardar('totemEquipe', JSON.stringify(r.equipe)); totemGrade(r.equipe);
     totemBuscarFotos();
-  }).catch(function (e) { if (!e.cancelado) msg('ttMsg', e.message); });
+  }).catch(function (e) { registrarErro('TOTEM_LISTA', e, { login: '', nome: '' }); if (!e.cancelado) msg('ttMsg', e.message); });
 }
 
 /** Quem ainda está sem foto: pega a última selfie aceita, reduz aqui e salva como foto da bolinha (uma pessoa por vez). */
@@ -3554,7 +3649,11 @@ function totemTocar(i) {
       return '<button class="btn grande' + (o.tipo === st.sugerido ? '' : ' sec') + '" onclick="totemFecharOver();totemCapturar(TT.equipe[' + i + '],TT.opcoes[' + k + '])">' + esc(TT_ROTULO[o.tipo] || o.nome) + '</button>';
     }).join('') + '<button class="btn sec" onclick="totemFecharOver()">✕ Voltar</button>', 30);
     falar('Oi, ' + nome + '! Você vai almoçar, ou vai para casa?');
-  }).catch(function (e) { carregando(); if (!e.cancelado) totemErro(e.message); });
+  }).catch(function (e) {
+    carregando(); if (e.cancelado) return;
+    var semRede = registrarErro('TOTEM_BATER', e, { login: '', nome: p.nome, origem: 'TOTEM' });
+    totemErro(semRede ? 'Sem internet no tablet. ' + nome0 + ', sua tentativa das ' + horaAgora() + ' ficou anotada. Avise a gerente.' : e.message);
+  });
 }
 
 /** GPS no totem é opcional: sem sinal (comum em tablet sem chip), a batida segue sem localização. */
@@ -3593,7 +3692,12 @@ function totemCapturar(p, op) {
     var hm = hora.split(':'), h = Number(hm[0]), mi = Number(hm[1]);
     var horaDita = isNaN(h) ? '' : h + (h === 1 ? ' hora' : ' horas') + (mi ? ' e ' + mi + (mi === 1 ? ' minuto' : ' minutos') : '');
     falar('Pronto, ' + nome0 + '! Ponto anotado. ' + (TT_FALA[op.tipo] && horaDita ? 'Sua ' + TT_FALA[op.tipo] + ', às ' + horaDita + '.' : ''));
-  }).catch(function (e) { carregando(); if (!e.cancelado) totemErro(e.message); });
+  }).catch(function (e) {
+    carregando(); if (e.cancelado) return;
+    var semRede = registrarErro('TOTEM_BATER', e, { login: '', nome: p.nome, origem: 'TOTEM', tipo: op.tipo });
+    totemErro(semRede ? 'Sem internet no tablet. ' + nome0 + ', sua tentativa das ' + horaAgora() + ' ficou anotada. Avise a gerente.' : e.message,
+      semRede ? 'Sem internet. ' + nome0 + ', avise a gerente.' : undefined);
+  });
 }
 
 function totemPedirSair() {

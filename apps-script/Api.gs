@@ -6,16 +6,18 @@
  */
 function doPost(e) {
   var saida;
-  _memoOn = true; _memo = {}; _cliente = ''; _ssCliente = null; _cfgCache = null;
+  _memoOn = true; _memo = {}; _cliente = ''; _ssCliente = null; _cfgCache = null; _erroJaRegistrado = false;
+  var fn = '', args = [];
   try {
     var req = JSON.parse(e.postData.contents);
     _cliente = normalizarCliente_(req.c);
-    var fn = String(req.fn || '');
+    fn = String(req.fn || '');
     if (!/^api[A-Z]\w*$/.test(fn) || typeof this[fn] !== 'function') throw new Error('Função inválida.');
-    var args = Array.isArray(req.args) ? req.args : [];
+    args = Array.isArray(req.args) ? req.args : [];
     saida = { ok: true, dados: this[fn].apply(null, args) };
   } catch (err) {
     saida = { ok: false, erro: String((err && err.message) || err) };
+    if (typeof registrarErroServidor_ === 'function') registrarErroServidor_(fn, args, saida.erro);   // erros de ponto vão para a aba ErrosApp
   }
   return ContentService.createTextOutput(JSON.stringify(saida)).setMimeType(ContentService.MimeType.JSON);
 }

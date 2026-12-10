@@ -21,6 +21,8 @@ var CAB = {
     'volta_intervalo', 'saida', 'almoco_h', 'horas_trabalhadas_h', 'saldo_banco_h',
     'ajustes', 'observacao', 'salario_dia', 'passagem_dia', 'pendencia'],
   Log: ['data_hora', 'usuario', 'acao', 'detalhe'],
+  ErrosApp: ['data_hora_servidor', 'data_hora_aparelho', 'usuario', 'nome', 'origem', 'lado', 'acao', 'tipo',
+    'erro', 'sem_internet', 'tela', 'versao_app', 'aparelho'],
   TiposAjuste: ['codigo', 'rotulo', 'chip', 'quando', 'efeito', 'horas_modo', 'saldo_modo', 'paga_dia', 'passagem',
     'pede_hora', 'sugerir_para', 'ativo', 'sistema', 'grava_como', 'prefixo_obs']
 };
