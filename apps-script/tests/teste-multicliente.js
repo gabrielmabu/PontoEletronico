@@ -159,6 +159,18 @@ T('recusa de rosto/raio e funções fora do ponto não duplicam na aba', abaErro
 const ea = ctx.__post({ c: r2.id, fn: 'apiAdminErrosApp', args: [lv.dados.token, 30] });
 T('admin lê os erros, mais novos primeiro, e vê quando chegou atrasado', ea.ok && ea.dados.length === 33 && ea.dados[0].lado === 'SERVIDOR' && ea.dados[ea.dados.length - 1].chegou !== '' && ea.dados[ea.dados.length - 1].semInternet === true);
 T('só o admin lê os erros', !ctx.__post({ c: r2.id, fn: 'apiAdminErrosApp', args: ['', 30] }).ok);
+// --- abertura do app (aba Log, ABRIU_APP)
+const abaLog = () => livros['R'.repeat(30)].getSheetByName('Log');
+const logAntes = abaLog().getLastRow();
+const ab1 = ctx.__post({ c: r2.id, fn: 'apiAbriuApp', args: [{ aparelho: 'k3x9q2', versao: 'ponto-v30', modo: 'navegador', tela: 'login', ua: 'Mozilla/5.0 (iPhone)', login: 'maria' }] });
+const lAb = abaLog().d[abaLog().getLastRow() - 1];
+T('abriu o app: sem sessão, grava no Log com aparelho e versão', ab1.ok && abaLog().getLastRow() === logAntes + 1 && lAb[2] === 'ABRIU_APP' && lAb[1] === 'maria' && /k3x9q2/.test(lAb[3]) && /ponto-v30/.test(lAb[3]) && /sem sessão/.test(lAb[3]));
+const ab2 = ctx.__post({ c: r2.id, fn: 'apiAbriuApp', args: [{ aparelho: 'k3x9q2', ua: '=HYPERLINK("x")', login: 'outra' }, lv.dados.token] });
+const lAb2 = abaLog().d[abaLog().getLastRow() - 1];
+T('abriu o app: com token, o login vem do servidor; texto de fórmula não começa a célula', ab2.ok && lAb2[1] === 'admin' && !/^[=+\-@]/.test(String(lAb2[3])));
+T('abriu o app: info inválida não quebra', ctx.__post({ c: r2.id, fn: 'apiAbriuApp', args: ['x'] }).ok);
+const lucLog = luciana.getSheetByName('Log'), lucAntes = lucLog ? lucLog.getLastRow() : 0;
+T('abriu o app: cliente que não existe é recusado (e não grava na Luciana)', /Cliente não encontrado/.test(ctx.__post({ c: 'nao-existe', fn: 'apiAbriuApp', args: [{}] }).erro || '') && (luciana.getSheetByName('Log') ? luciana.getSheetByName('Log').getLastRow() : 0) === lucAntes);
 const colB = livros['R'.repeat(30)].getSheetByName('Colaboradores'), iSalt = colB.d[0].indexOf('senha_salt');
 colB.d[1][iSalt] = 'novosal-trocado'; Object.keys(cacheMap).forEach(k => delete cacheMap[k]);
 T('trocar a senha (sal) derruba o token na hora', !ctx.__post({ c: r2.id, fn: 'apiEu', args: [lv.dados.token] }).ok);

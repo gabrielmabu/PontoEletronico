@@ -418,6 +418,7 @@
   <div class="card login-card">
     <h2>Registro de ponto</h2>
     <p class="sub">Escolha seu nome e digite sua senha</p>
+    <p class="sub" id="lEmpresa"></p>
     <label>Colaborador(a)</label>
     <select id="lLogin"><option value="">Carregando...</option></select>
     <label>Senha</label><input id="lSenha" type="password" autocomplete="current-password">
@@ -873,6 +874,23 @@ var CLIENTE = (function () {
   } catch (e) { c = norm(p); }
   return c;
 })();
+/** Id aleatório deste aparelho (o Android esconde o modelo): aparece no Log, nos erros e nas batidas. Não identifica a pessoa. */
+var APARELHO_ID = (function () {
+  try {
+    var a = localStorage.getItem('aparelhoId');
+    if (!/^[a-z0-9]{6}$/.test(a || '')) { a = Math.random().toString(36).slice(2, 8); while (a.length < 6) a += '0'; localStorage.setItem('aparelhoId', a); }
+    return a;
+  } catch (e) { return ''; }
+})();
+function aparelhoTexto() { return navigator.userAgent + (APARELHO_ID ? ' #' + APARELHO_ID : ''); }
+/** O link guardado aponta para uma empresa que não existe (ex.: abriu o QR do instalador): esquece e volta para o link normal. */
+var ESQUECENDO_CLIENTE = false;
+function esquecerCliente() {
+  if (!CLIENTE || ESQUECENDO_CLIENTE) return;
+  ESQUECENDO_CLIENTE = true;
+  try { localStorage.removeItem('cliente'); } catch (e) {}
+  location.replace(location.pathname + location.hash);
+}
 function chaveLocal(k) { return CLIENTE ? CLIENTE + ':' + k : k; }
 function guardar(k, v) { try { v === null ? localStorage.removeItem(chaveLocal(k)) : localStorage.setItem(chaveLocal(k), v); } catch (e) {} }
 function ler(k) { try { return localStorage.getItem(chaveLocal(k)); } catch (e) { return null; } }
@@ -897,6 +915,7 @@ function api(fn) {
       clearTimeout(timer);
       if (r.ok) { enviarErros(); return r.dados; }   // tem internet: aproveita para mandar erros guardados
       var m = r.erro || 'Erro desconhecido.';
+      if (CLIENTE && m.indexOf('Cliente não encontrado') >= 0) { esquecerCliente(); m = 'Este link era de outra empresa. Abrindo o app certo...'; }
       if (m.indexOf('SESSAO_EXPIRADA') >= 0) { sair(true); m = 'Sua sessão expirou. Entre de novo.'; }
       throw Object.assign(new Error(m), { doServidor: true, fn: fn });
     }, function () {
@@ -909,7 +928,7 @@ function api(fn) {
 // ---------- Registro de erros (fica guardado no aparelho até ter internet) ----------
 // Vai para a aba ErrosApp da planilha; o admin vê em Recusadas. Erros que o próprio servidor já anota
 // (recusa de rosto/raio, erros nas funções de ponto, senha errada) não são repetidos aqui.
-var APP_VERSAO = 'ponto-v29';
+var APP_VERSAO = 'ponto-v30';
 var ERROS = { enviando: false, vistos: {}, max: 100 };
 var ERROS_SERVIDOR_ANOTA = { apiBaterPonto: 1, apiTotemBater: 1, apiCadastrarRosto: 1, apiTotemEstado: 1, apiLogin: 1 };
 var TELA = '';
@@ -926,7 +945,7 @@ function registrarErro(acao, e, extra) {
     var item = Object.assign({
       k: agora.toString(36) + Math.random().toString(36).slice(2, 7), quando: agora, acao: acao, erro: m, semInternet: semRede,
       login: u.login || ler('ultimoLogin') || '', nome: u.nome || '', origem: ler('totem') ? 'TOTEM' : 'APP',
-      tela: TELA, versao: APP_VERSAO, aparelho: navigator.userAgent
+      tela: TELA, versao: APP_VERSAO, aparelho: aparelhoTexto()
     }, extra || {});
     // Mesmo erro repetido: tentativa de ponto conta de novo depois de 30 s; o resto, depois de 10 min.
     var chave = item.acao + '|' + item.erro + '|' + item.login + '|' + item.nome;
@@ -1460,7 +1479,7 @@ function bater() {
     carregando('Registrando...');
     return api('apiBaterPonto', S.token, {
       tipo: tipo, lat: pos.lat, lng: pos.lng, precisao: pos.precisao, descritor: r[0],
-      foto: canvasFoto.toDataURL('image/jpeg', 0.7), miniatura: miniatura(canvasFoto), dispositivo: navigator.userAgent
+      foto: canvasFoto.toDataURL('image/jpeg', 0.7), miniatura: miniatura(canvasFoto), dispositivo: aparelhoTexto()
     });
   }).then(function (cp) {
     carregando();
@@ -3370,7 +3389,13 @@ function logoNaTela(m) {
   if (lg && m.logo) { lg.style.width = 'auto'; lg.style.maxWidth = 'min(260px, 70vw)'; lg.style.maxHeight = '120px'; lg.style.background = '#fff'; lg.style.borderRadius = '18px'; lg.style.padding = '10px'; }
 }
 try { var mc = JSON.parse(ler('marca') || 'null'); if (mc) { if (CLIENTE) aplicarMarca(mc); aplicarVisual(mc); } } catch (e) {}
+function empresaNoLogin(m) {
+  var nome = CLIENTE ? (m && m.empresa && m.empresa !== 'Ponto' ? m.empresa : '') : 'Luciana Noivas';
+  el('lEmpresa').innerHTML = nome ? 'Empresa: <b>' + esc(nome) + '</b>' : '';
+}
+try { empresaNoLogin(JSON.parse(ler('marca') || 'null')); } catch (e) { empresaNoLogin(null); }
 api('apiMarca').then(function (m) {
+  empresaNoLogin(m);
   if (CLIENTE) aplicarMarca(m);
   aplicarVisual(m);
   guardar('marca', JSON.stringify(m));
@@ -3678,7 +3703,7 @@ function totemCapturar(p, op) {
     var pos = r[1] || {};
     return ttApi('apiTotemBater', TT.chave, p.id, {
       tipo: op.tipo, lat: pos.lat, lng: pos.lng, precisao: pos.precisao, descritor: r[0],
-      foto: foto.toDataURL('image/jpeg', 0.7), miniatura: miniatura(foto), dispositivo: 'TOTEM · ' + navigator.userAgent
+      foto: foto.toDataURL('image/jpeg', 0.7), miniatura: miniatura(foto), dispositivo: 'TOTEM · ' + aparelhoTexto()
     });
   }).then(function (cp) {
     carregando();
@@ -3722,6 +3747,13 @@ function totemSair() {
 }
 
 // ---------- Início ----------
+/** Avisa o servidor que o app abriu (aba Log, ABRIU_APP): mostra se este celular chega ao sistema e com qual versão. */
+function avisarAbertura() {
+  var modo = (window.matchMedia && matchMedia('(display-mode: standalone)').matches) || navigator.standalone ? 'instalado' : 'navegador';
+  api('apiAbriuApp', { aparelho: APARELHO_ID, versao: APP_VERSAO, modo: modo, tela: TELA, ua: navigator.userAgent, login: ler('ultimoLogin') || '' }, S.token || '')
+    .catch(function () {});   // sem internet: as tentativas de ponto já são anotadas na fila de erros
+}
+setTimeout(avisarAbertura, 4000);   // depois de restaurar a sessão, sem atrasar a abertura
 (function () {
   if (ler('totem')) { tirarSplash(); return ir('totem'); }   // tablet da loja: abre direto na grade de nomes
   var tk = ler('tk');

@@ -104,3 +104,26 @@ function apiAdminErrosApp(token, dias) {
       };
     });
 }
+
+/**
+ * Público: o app avisa que foi aberto (aba Log, ação ABRIU_APP). Serve para saber se um celular chega ao sistema,
+ * com qual versão e de qual aparelho (id aleatório do aparelho, porque o Android esconde o modelo).
+ * info = { aparelho (id), versao, modo ('instalado' | 'navegador'), tela, ua, login }. token (opcional) confirma quem é.
+ */
+var ABERTURAS_POR_HORA = 200;
+function apiAbriuApp(info, token) {
+  info = info && typeof info === 'object' ? info : {};
+  ss_();   // cliente que não existe: devolve o erro, para o app esquecer o link errado
+  var chave = kc_('aberturas_hora_' + Utilities.formatDate(new Date(), TZ, 'yyyyMMddHH'));
+  var cache = CacheService.getScriptCache(), n = Number(cache.get(chave) || 0);
+  if (n >= ABERTURAS_POR_HORA) return false;
+  cache.put(chave, String(n + 1), 3700);
+  var quem = null;
+  if (token) { try { quem = sessao_(token); } catch (e) {} }
+  var detalhe = [
+    textoErro_(info.versao, 20), 'aparelho ' + textoErro_(info.aparelho, 12), textoErro_(info.modo, 12),
+    'tela ' + textoErro_(info.tela, 20), quem ? '' : 'sem sessão', textoErro_(info.ua, 160)
+  ].filter(String).join(' · ');
+  log_(quem ? quem.login : textoErro_(info.login, 60), 'ABRIU_APP', detalhe);
+  return true;
+}
