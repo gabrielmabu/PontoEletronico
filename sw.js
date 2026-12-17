@@ -1,15 +1,32 @@
 /* Service worker do Ponto: deixa o app abrir rápido e guarda os modelos do rosto.
    As chamadas ao servidor (script.google.com) NUNCA passam pelo cache. */
-var VERSAO = 'ponto-v30';
+var VERSAO = 'ponto-v31';
+// Modelos do rosto (~7 MB), biblioteca e fontes ficam num cache SEPARADO, que não é apagado quando o app atualiza.
+// (Até a v30 ficavam no cache da versão: cada atualização obrigava todos os celulares a baixar tudo de novo.)
+var MODELOS = 'faceapi-1.7.13';
 var SHELL = ['./', './index.html', './logo.jpg', './manifest.webmanifest', './escala-turnos.js', './marca-util.js', './regras/trabalhistas.json', './icons/icon-192.png', './icons/neutro-192.png'];
+function deFora(u) { return u.hostname === 'cdn.jsdelivr.net' || /fonts\.(googleapis|gstatic)\.com$/.test(u.hostname); }
 
 self.addEventListener('install', function (e) {
   e.waitUntil(caches.open(VERSAO).then(function (c) { return c.addAll(SHELL); }).then(function () { return self.skipWaiting(); }));
 });
 
+/** Antes de apagar um cache antigo, passa os modelos dele para o cache de modelos (não baixa de novo). */
+function salvarModelos(nome) {
+  return Promise.all([caches.open(nome), caches.open(MODELOS)]).then(function (cc) {
+    return cc[0].keys().then(function (reqs) {
+      return Promise.all(reqs.filter(function (r) { return deFora(new URL(r.url)); }).map(function (r) {
+        return cc[1].match(r).then(function (ja) { return ja || cc[0].match(r).then(function (resp) { return resp && cc[1].put(r, resp); }); });
+      }));
+    });
+  }).catch(function () {});
+}
+
 self.addEventListener('activate', function (e) {
   e.waitUntil(caches.keys().then(function (ks) {
-    return Promise.all(ks.filter(function (k) { return k !== VERSAO && k.indexOf('ponto-') === 0; }).map(function (k) { return caches.delete(k); }));
+    return Promise.all(ks.filter(function (k) { return k !== VERSAO && k.indexOf('ponto-') === 0; }).map(function (k) {
+      return salvarModelos(k).then(function () { return caches.delete(k); });
+    }));
   }).then(function () { return self.clients.claim(); }));
 });
 
@@ -19,8 +36,8 @@ self.addEventListener('fetch', function (e) {
   if (/script\.google(usercontent)?\.com$/.test(url.hostname)) return;
 
   // Modelos do face-api, biblioteca e fontes: não mudam → cache primeiro.
-  if (url.hostname === 'cdn.jsdelivr.net' || /fonts\.(googleapis|gstatic)\.com$/.test(url.hostname)) {
-    e.respondWith(caches.open(VERSAO).then(function (c) {
+  if (deFora(url)) {
+    e.respondWith(caches.open(MODELOS).then(function (c) {
       return c.match(req).then(function (r) {
         return r || fetch(req).then(function (resp) { if (resp.ok || resp.type === 'opaque') c.put(req, resp.clone()); return resp; });
       });

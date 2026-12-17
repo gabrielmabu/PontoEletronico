@@ -928,7 +928,7 @@ function api(fn) {
 // ---------- Registro de erros (fica guardado no aparelho até ter internet) ----------
 // Vai para a aba ErrosApp da planilha; o admin vê em Recusadas. Erros que o próprio servidor já anota
 // (recusa de rosto/raio, erros nas funções de ponto, senha errada) não são repetidos aqui.
-var APP_VERSAO = 'ponto-v30';
+var APP_VERSAO = 'ponto-v31';
 var ERROS = { enviando: false, vistos: {}, max: 100 };
 var ERROS_SERVIDOR_ANOTA = { apiBaterPonto: 1, apiTotemBater: 1, apiCadastrarRosto: 1, apiTotemEstado: 1, apiLogin: 1 };
 var TELA = '';
@@ -1070,6 +1070,7 @@ function aceitarLgpd() {
 
 // ---------- Rosto ----------
 var faceCarregado = null;
+var faceProntos = false;   // modelos baixados: já dá para analisar (o aquecimento continua por trás)
 function carregarFace() {
   if (faceCarregado) return faceCarregado;
   faceCarregado = new Promise(function (ok, erro) {
@@ -1082,7 +1083,7 @@ function carregarFace() {
       faceapi.nets.faceLandmark68Net.loadFromUri(MODELOS),
       faceapi.nets.faceRecognitionNet.loadFromUri(MODELOS)
     ]);
-  }).then(aquecerFace).catch(function (e) { faceCarregado = null; throw e; });
+  }).then(aquecerFace).then(function () { faceProntos = true; }).catch(function (e) { faceCarregado = null; throw e; });
   return faceCarregado;
 }
 
@@ -1220,19 +1221,19 @@ function obterRosto(titulo, opts) {
 
     el('camNativa').onclick = function () {   // clique do usuário: pode abrir o seletor de arquivo
       capturarFoto().then(function (c) {
-        el('camStatus').textContent = 'Analisando...';
+        el('camStatus').textContent = faceProntos ? 'Analisando...' : 'Preparando o reconhecimento facial... (na 1ª vez pode demorar com internet fraca)';
         return descritorDe(c).then(function (d) { CAM && CAM.fim({ canvas: c, descritor: d, angulo: 0 }); });
       }).catch(function (e) { registrarErro('CAMERA', e); el('camStatus').textContent = e.message; });
     };
     var mostrarNativa = function (txt) { el('camStatus').textContent = txt; el('camNativa').classList.remove('hide'); };
-    var falhaAoVivo = function (txt) {   // lembra neste aparelho para não mostrar tela preta de novo
-      try { localStorage.setItem('camAoVivo', 'nao'); } catch (x) {}
+    var falhaAoVivo = function (txt, lembrar) {   // lembrar: a câmera recusou de vez; por 24 h vai direto para a câmera do celular
+      if (lembrar) try { localStorage.setItem('camAoVivoFalhou', String(Date.now())); } catch (x) {}
       el('camAviso').textContent = 'Toque no botão abaixo para tirar a selfie';
       mostrarNativa(txt);
     };
 
     var semAoVivo = false;
-    try { semAoVivo = localStorage.getItem('camAoVivo') === 'nao'; } catch (x) {}
+    try { localStorage.removeItem('camAoVivo'); semAoVivo = Date.now() - Number(localStorage.getItem('camAoVivoFalhou') || 0) < 864e5; } catch (x) {}
     if (semAoVivo || !navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
       el('camAviso').textContent = 'Toque no botão abaixo para tirar a selfie';
       return mostrarNativa('Neste celular a validação usa a câmera do próprio aparelho.');
@@ -1241,19 +1242,24 @@ function obterRosto(titulo, opts) {
     var vigia = setTimeout(function () {
       if (!terminou && !video.videoWidth) { registrarErro('CAMERA', new Error('Câmera ao vivo ficou preta (6 s)')); falhaAoVivo('A câmera não abriu aqui. Use a câmera do celular.'); }
     }, 6000);
-    Promise.all([
-      navigator.mediaDevices.getUserMedia({ video: { facingMode: 'user', width: { ideal: 640 }, height: { ideal: 480 } }, audio: false }),
-      carregarFace()
-    ]).then(function (r) {
-      if (terminou) { r[0].getTracks().forEach(function (t) { t.stop(); }); return; }
-      stream = r[0]; video.srcObject = stream;
+    // Os modelos do rosto carregam em paralelo: a imagem aparece na hora, mesmo com internet lenta.
+    carregarFace().then(function () {
+      if (!terminou && video.videoWidth && el('camStatus').textContent.indexOf('reconhecimento') >= 0) el('camStatus').textContent = '';
+    }, function (e) {
+      if (terminou) return;
+      registrarErro('CAMERA', e);
+      CAM && CAM.fim(null, e);
+    });
+    navigator.mediaDevices.getUserMedia({ video: { facingMode: 'user', width: { ideal: 640 }, height: { ideal: 480 } }, audio: false }).then(function (st) {
+      if (terminou) { st.getTracks().forEach(function (t) { t.stop(); }); return; }
+      stream = st; video.srcObject = stream;
       try {   // sem zoom digital, se o aparelho oferecer
         track = stream.getVideoTracks()[0];
         var cp = track.getCapabilities ? track.getCapabilities() : {};
         if (cp.zoom && cp.zoom.min !== undefined) track.applyConstraints({ advanced: [{ zoom: cp.zoom.min }] }).catch(function () {});
       } catch (x) {}
       return video.play().then(function () {
-        el('camStatus').textContent = '';
+        el('camStatus').textContent = faceProntos ? '' : 'Preparando o reconhecimento facial...';
         if (video.videoWidth) el('camArea').style.aspectRatio = video.videoWidth + ' / ' + video.videoHeight;   // mostra a imagem inteira, sem cortar
         laco();
       });
@@ -1263,7 +1269,7 @@ function obterRosto(titulo, opts) {
       registrarErro('CAMERA', new Error('Câmera ao vivo não abriu: ' + ((e && (e.name || e.message)) || 'erro')));
       falhaAoVivo(e && e.name === 'NotAllowedError'
         ? 'A câmera ao vivo foi bloqueada. Use a câmera do celular.'
-        : 'Não foi possível abrir a câmera aqui. Use a câmera do celular.');
+        : 'Não foi possível abrir a câmera aqui. Use a câmera do celular.', true);
     });
 
     /** Pouca luz: clareia a tela (funciona como flash frontal) e pede mais exposição à câmera. */
@@ -1281,7 +1287,7 @@ function obterRosto(titulo, opts) {
 
     function laco() {
       if (terminou) return;
-      if (!video.videoWidth) { timer = setTimeout(laco, 150); return; }
+      if (!video.videoWidth || !faceProntos) { timer = setTimeout(laco, 150); return; }
       faceapi.detectAllFaces(video, new faceapi.TinyFaceDetectorOptions({ inputSize: 224, scoreThreshold: 0.5 })).withFaceLandmarks().then(function (faces) {
         if (terminou) return;
         var vw = video.videoWidth, vh = video.videoHeight, aviso = 'Encaixe o rosto na moldura', alinhado = false;
