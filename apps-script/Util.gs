@@ -9,7 +9,7 @@ var CAB = {
     'salario_padrao', 'passagem_dia', 'abono_qtd', 'desconto_pct',
     'senha_hash', 'senha_salt', 'primeiro_acesso', 'descritores_faciais',
     'consentimento_lgpd_em', 'ativo', 'criado_em', 'foto_perfil'],
-  Jornadas: ['id_jornada', 'nome', 'horas_seg_sex', 'horas_sabado', 'horas_domingo', 'observacao'],
+  Jornadas: ['id_jornada', 'nome', 'horas_seg_sex', 'horas_sabado', 'horas_domingo', 'observacao', 'vigente_desde'],
   Batidas: ['id', 'id_colaborador', 'nome', 'tipo', 'data_hora_servidor',
     'latitude', 'longitude', 'precisao_m', 'distancia_loja_m', 'id_loja',
     'distancia_facial', 'link_selfie', 'dispositivo', 'status',
@@ -149,13 +149,14 @@ function invalidarCalc_(nomeAba) {
 /** Edição manual na planilha também derruba o cache. */
 function onEdit() { invalidarCalc_(); }
 
+var CALC_VERSAO = 2;   // subir quando a regra do cálculo mudar: o cache antigo deixa de valer na hora
 function calcCacheLer_() {
   var c = CacheService.getScriptCache();
   var meta = c.get(kc_('calc_meta'));
   if (!meta) return null;
   try {
     var m = JSON.parse(meta);
-    if (m.dia !== diaStr_(new Date())) return null;
+    if (m.dia !== diaStr_(new Date()) || m.v !== CALC_VERSAO) return null;
     var chaves = []; for (var i = 0; i < m.n; i++) chaves.push(kc_('calc_' + i));
     var got = c.getAll(chaves), s = '';
     for (var j = 0; j < m.n; j++) { if (!got[kc_('calc_' + j)]) return null; s += got[kc_('calc_' + j)]; }
@@ -169,7 +170,7 @@ function calcCacheGravar_(obj) {
     var s = Utilities.base64Encode(Utilities.gzip(Utilities.newBlob(JSON.stringify(obj), 'application/json')).getBytes());
     var t = {}, n = 0;
     for (var p = 0; p < s.length; p += 90000) { t[kc_('calc_' + n)] = s.substr(p, 90000); n++; }
-    var meta = JSON.stringify({ n: n, dia: diaStr_(new Date()) });
+    var meta = JSON.stringify({ n: n, dia: diaStr_(new Date()), v: CALC_VERSAO });
     var c = CacheService.getScriptCache();
     c.putAll(t, 21600);
     c.put(kc_('calc_meta'), meta, 21600);   // por último: só vale com todos os pedaços gravados

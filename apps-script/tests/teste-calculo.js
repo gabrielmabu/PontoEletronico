@@ -25,10 +25,11 @@ function lin(tipo, iso, hm, extra) {
 }
 vm.runInContext(`
   var __linhas = [];
+  var __jornadas = [{ id_jornada: 'PADRAO', horas_seg_sex: 8, horas_sabado: 4, horas_domingo: 8 }];
   function aba_(n) { return { getLastRow: function () { return n === 'Batidas' ? __linhas.length + 1 : 1; }, getRange: function () { return { getValues: function () { return __linhas; } }; } }; }
   function lerObjetos_(n) {
     if (n === 'Colaboradores') return [__colab];
-    if (n === 'Jornadas') return [{ id_jornada: 'PADRAO', horas_seg_sex: 8, horas_sabado: 4, horas_domingo: 8 }];
+    if (n === 'Jornadas') return __jornadas;
     if (n === 'Feriados') return [];
     if (n === 'TiposAjuste') return TIPOS_PADRAO.map(function (t) { return Object.assign({}, t); });
     return [];
@@ -68,5 +69,19 @@ esperar('Sem almoço + Abonar Almoço', dia([lin('ENTRADA', QUA, '08:00'), lin('
 ctx.TIPOS_PADRAO.push({ codigo: 'X1', rotulo: 'Abonar 2h', chip: 'Abonar 2h', horas_modo: 'INFORMADO', saldo_modo: 'HORAS', paga_dia: 'NÃO', passagem: 'NÃO', sistema: 'PERSONALIZADO', ativo: 'SIM' });
 const saida6 = [lin('ENTRADA', QUA, '08:00'), lin('SAIDA_INTERVALO', QUA, '12:00'), lin('VOLTA_INTERVALO', QUA, '13:00'), lin('SAIDA', QUA, '15:00')];
 esperar('Personalizado: saiu 15h (−2h) + abonar 2h', dia(saida6.concat([lin('X1', QUA, '12:00', { ajuste_horas: 2 })]), QUA), { horas: 8, saldo: 0, pagos: 1, ajustes: ['Abonar 2h 2:00'] });
+
+// jornada com vigência: a nova (8,4 / 8) vale a partir de 14/12; o sábado 12/12 continua com 4 h
+const ANTES = '2026-12-12', DEPOIS = '2026-12-19', SEG = '2026-12-14';
+vm.runInContext(`__jornadas = [
+  { id_jornada: 'PADRAO', horas_seg_sex: 8.4, horas_sabado: 8, horas_domingo: 8, vigente_desde: '2026-12-14' },
+  { id_jornada: 'PADRAO', horas_seg_sex: 8, horas_sabado: 4, horas_domingo: 8, vigente_desde: '' }]`, ctx);
+const sab = iso => [lin('ENTRADA', iso, '09:00'), lin('SAIDA', iso, '14:00')];
+esperar('Vigência: sábado antes da mudança usa a jornada antiga (4 h)', dia(sab(ANTES), ANTES), { horas: 5, saldo: 1 });
+esperar('Vigência: sábado depois usa a nova (8 h)', dia(sab(DEPOIS), DEPOIS), { horas: 5, saldo: -3 });
+esperar('Vigência: segunda do dia da mudança já usa a nova', dia([lin('RETIRAR_BANCO', SEG, '12:00')], SEG), { saldo: -8.4 });
+esperar('Tirar horas: rótulo diz "Tirar", não "Somar"', dia([lin('ADICIONAR_BANCO', QUA, '12:00', { ajuste_horas: -8 })], QUA), { saldo: -8, ajustes: ['Tirar horas do banco -8:00'] });
+vm.runInContext(`__jornadas = [{ id_jornada: 'PADRAO', horas_seg_sex: 8, horas_sabado: 4, horas_domingo: 8, vigente_desde: new Date('2026-12-20T12:00:00-03:00') }]`, ctx);
+esperar('Vigência: só uma linha, com data futura, vale também para trás', dia(sab(ANTES), ANTES), { saldo: 1 });
+
 console.log(falhas ? falhas + ' FALHA(S)' : 'Tudo certo');
 process.exit(falhas ? 1 : 0);

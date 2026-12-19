@@ -1,6 +1,6 @@
 /* Service worker do Ponto: deixa o app abrir rápido e guarda os modelos do rosto.
    As chamadas ao servidor (script.google.com) NUNCA passam pelo cache. */
-var VERSAO = 'ponto-v31';
+var VERSAO = 'ponto-v32';
 // Modelos do rosto (~7 MB), biblioteca e fontes ficam num cache SEPARADO, que não é apagado quando o app atualiza.
 // (Até a v30 ficavam no cache da versão: cada atualização obrigava todos os celulares a baixar tudo de novo.)
 var MODELOS = 'faceapi-1.7.13';

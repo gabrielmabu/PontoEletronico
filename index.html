@@ -656,7 +656,11 @@
     <p class="mut">Valem para todos. Salário, passagem e desconto de cada pessoa ficam em <b>Colaboradores</b>; endereço e raio, em <b>Loja</b>. Mudanças de valores recalculam o fechamento na hora.</p>
     <div id="rCfg"></div>
     <h3>Jornada padrão (horas por dia)</h3>
-    <div class="linha3"><div><label>Segunda a sexta</label><input id="rjSS" inputmode="decimal"></div><div><label>Sábado</label><input id="rjSab" inputmode="decimal"></div><div><label>Domingo</label><input id="rjDom" inputmode="decimal"></div></div>
+    <p class="mut" style="margin:2px 0 8px">Pode digitar em horas e minutos (ex.: <b>8:24</b>) ou em decimal (ex.: <b>8,4</b> = 8h24). A mudança vale <b>do dia escolhido em diante</b>: os dias anteriores continuam com a jornada antiga.</p>
+    <div class="linha3"><div><label>Segunda a sexta</label><input id="rjSS" inputmode="decimal" oninput="jornadaDica()"></div><div><label>Sábado</label><input id="rjSab" inputmode="decimal" oninput="jornadaDica()"></div><div><label>Domingo</label><input id="rjDom" inputmode="decimal" oninput="jornadaDica()"></div></div>
+    <div class="mut" id="rjDica" style="margin:4px 0"></div>
+    <label>Vale a partir de</label><input id="rjDesde" type="date" style="max-width:220px">
+    <div class="mut" id="rjHist" style="margin:6px 0 10px"></div>
     <button class="btn" onclick="salvarRegras()">Salvar regras</button>
     <h3>Senhas</h3>
     <div id="rSen"></div>
@@ -928,7 +932,7 @@ function api(fn) {
 // ---------- Registro de erros (fica guardado no aparelho até ter internet) ----------
 // Vai para a aba ErrosApp da planilha; o admin vê em Recusadas. Erros que o próprio servidor já anota
 // (recusa de rosto/raio, erros nas funções de ponto, senha errada) não são repetidos aqui.
-var APP_VERSAO = 'ponto-v31';
+var APP_VERSAO = 'ponto-v32';
 var ERROS = { enviando: false, vistos: {}, max: 100 };
 var ERROS_SERVIDOR_ANOTA = { apiBaterPonto: 1, apiTotemBater: 1, apiCadastrarRosto: 1, apiTotemEstado: 1, apiLogin: 1 };
 var TELA = '';
@@ -2130,6 +2134,12 @@ function pintarRegras(r) {
   el('rSen').innerHTML = r.config.map(function (c, i) { return c.chave === 'senha_padrao' ? bloco(c, i) : ''; }).join('');
   S.regras = r;
   el('rjSS').value = vBR(r.jornada.seg_sex); el('rjSab').value = vBR(r.jornada.sabado); el('rjDom').value = vBR(r.jornada.domingo);
+  el('rjDesde').value = new Date(Date.now() - new Date().getTimezoneOffset() * 6e4).toISOString().slice(0, 10);
+  var fd = function (d) { return d ? d.split('-').reverse().join('/') : 'o início'; };
+  el('rjHist').innerHTML = (r.jornadas || []).length > 1 ? 'Histórico: ' + r.jornadas.map(function (x) {
+    return 'desde ' + fd(x.desde) + ': seg–sex ' + hFmt(x.seg_sex) + ', sáb ' + hFmt(x.sabado) + ', dom ' + hFmt(x.domingo);
+  }).join(' · ') : '';
+  jornadaDica();
   var dsem = ['dom', 'seg', 'ter', 'qua', 'qui', 'sex', 'sáb'];
   el('rFer').innerHTML = '<tr><th>Data</th><th>Nome</th><th></th></tr>' + (r.feriados.length ? r.feriados.map(function (f) {
     var p = f.data.split('-');
@@ -2147,9 +2157,20 @@ function salvarRegras() {
   carregando('Salvando...');
   api('apiAdminSalvarRegras', S.token, {
     config: S.regras.config.map(function (c, i) { return { chave: c.chave, valor: c.tipo === 'n' ? nBR(el('rc' + i).value) : el('rc' + i).value }; }),
-    jornada: { seg_sex: nBR(el('rjSS').value), sabado: nBR(el('rjSab').value), domingo: nBR(el('rjDom').value) }
+    jornada: { seg_sex: horasDe(el('rjSS').value), sabado: horasDe(el('rjSab').value), domingo: horasDe(el('rjDom').value), desde: el('rjDesde').value }
   }).then(function (r) { carregando(); pintarRegras(r); msg('aMsg', 'Regras salvas. O fechamento já usa os novos valores.', true); window.scrollTo(0, 0); })
     .catch(function (e) { carregando(); msg('aMsg', e.message); window.scrollTo(0, 0); });
+}
+/** "8:24" → 8.4; "8,4" → 8.4. */
+function horasDe(v) {
+  var m = String(v || '').trim().match(/^(\d{1,2})[:h](\d{1,2})$/);
+  return m ? String(+m[1] + +m[2] / 60) : nBR(v);
+}
+function jornadaDica() {
+  var t = [['Seg–sex', 'rjSS'], ['Sáb', 'rjSab'], ['Dom', 'rjDom']].map(function (x) {
+    var n = Number(horasDe(el(x[1]).value)); return isNaN(n) || el(x[1]).value === '' ? '' : x[0] + ' = ' + hFmt(n);
+  }).filter(Boolean);
+  el('rjDica').textContent = t.length ? 'Fica assim: ' + t.join(' · ') : '';
 }
 function salvarFeriado() {
   carregando('Salvando...');

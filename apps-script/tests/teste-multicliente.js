@@ -59,7 +59,7 @@ const ctx = {
   ContentService: { createTextOutput: s => ({ txt: s, setMimeType() { return this; } }), MimeType: { JSON: 'json' } }
 };
 vm.createContext(ctx);
-['Util.gs', 'Auth.gs', 'Clientes.gs', 'Contatos.gs', 'Marca.gs', 'ErrosApp.gs', 'Api.gs'].forEach(f => vm.runInContext(fs.readFileSync(SRC + f, 'utf8'), ctx, { filename: f }));
+['Util.gs', 'Auth.gs', 'Clientes.gs', 'Contatos.gs', 'Marca.gs', 'ErrosApp.gs', 'Regras.gs', 'Calculo.gs', 'Api.gs'].forEach(f => vm.runInContext(fs.readFileSync(SRC + f, 'utf8'), ctx, { filename: f }));
 const run = s => vm.runInContext(s, ctx);
 ctx.__post = o => JSON.parse(run('doPost({ postData: { contents: ' + JSON.stringify(JSON.stringify(o)) + ' } })').txt);
 
@@ -159,6 +159,15 @@ T('recusa de rosto/raio e funções fora do ponto não duplicam na aba', abaErro
 const ea = ctx.__post({ c: r2.id, fn: 'apiAdminErrosApp', args: [lv.dados.token, 30] });
 T('admin lê os erros, mais novos primeiro, e vê quando chegou atrasado', ea.ok && ea.dados.length === 33 && ea.dados[0].lado === 'SERVIDOR' && ea.dados[ea.dados.length - 1].chegou !== '' && ea.dados[ea.dados.length - 1].semInternet === true);
 T('só o admin lê os erros', !ctx.__post({ c: r2.id, fn: 'apiAdminErrosApp', args: ['', 30] }).ok);
+// --- jornada com vigência (mudar vale do dia escolhido em diante)
+const abaJ = () => livros['R'.repeat(30)].getSheetByName('Jornadas');
+const rg0 = ctx.__post({ c: r2.id, fn: 'apiAdminRegras', args: [lv.dados.token] });
+const rg1 = ctx.__post({ c: r2.id, fn: 'apiAdminSalvarRegras', args: [lv.dados.token, { jornada: { seg_sex: '8.4', sabado: '8', domingo: '8', desde: '2026-12-14' } }] });
+T('jornada: nova mudança vira linha nova com a data, a antiga continua', rg0.ok && rg1.ok && abaJ().getLastRow() === 3 && abaJ().d[0].indexOf('vigente_desde') >= 0 && rg1.dados.jornadas.length === 2 && rg1.dados.jornadas[0].sabado === 4 && rg1.dados.jornadas[1].desde === '2026-12-14');
+const rg2 = ctx.__post({ c: r2.id, fn: 'apiAdminSalvarRegras', args: [lv.dados.token, { jornada: { seg_sex: '8', sabado: '8', domingo: '8', desde: '2026-12-14' } }] });
+T('jornada: mesma data corrige a linha em vez de criar outra', rg2.ok && abaJ().getLastRow() === 3 && rg2.dados.jornadas[1].seg_sex === 8);
+T('jornada: mudar sem dizer a data é recusado', !ctx.__post({ c: r2.id, fn: 'apiAdminSalvarRegras', args: [lv.dados.token, { jornada: { seg_sex: '7', sabado: '8', domingo: '8' } }] }).ok);
+T('jornada: salvar outras regras sem mudar a jornada não cria linha', ctx.__post({ c: r2.id, fn: 'apiAdminSalvarRegras', args: [lv.dados.token, { jornada: { seg_sex: '8', sabado: '8', domingo: '8', desde: '' } }] }).ok && abaJ().getLastRow() === 3);
 // --- abertura do app (aba Log, ABRIU_APP)
 const abaLog = () => livros['R'.repeat(30)].getSheetByName('Log');
 const logAntes = abaLog().getLastRow();

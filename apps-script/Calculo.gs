@@ -20,14 +20,37 @@ function feriadosSet_() {
   return s;
 }
 
+/** Dia (yyyy-MM-dd) em que a linha da jornada passa a valer. Vazio = desde sempre. */
+function jornadaDesde_(j) {
+  var v = j && j.vigente_desde;
+  if (v instanceof Date) return diaStr_(v);
+  v = String(v === undefined || v === null ? '' : v).trim();
+  return /^\d{4}-\d{2}-\d{2}/.test(v) ? v.slice(0, 10) : '';
+}
+
+/**
+ * Jornadas por id, cada uma com o histórico de mudanças (várias linhas com o mesmo id, cada uma com "vigente_desde").
+ * Mudar a jornada vale do dia escolhido em diante: os dias anteriores continuam com a jornada antiga.
+ */
 function jornadas_() {
   var m = {};
-  lerObjetos_('Jornadas').forEach(function (j) { m[j.id_jornada] = j; });
+  lerObjetos_('Jornadas').forEach(function (j) { (m[j.id_jornada] = m[j.id_jornada] || []).push(j); });
+  Object.keys(m).forEach(function (k) { m[k].sort(function (a, b) { var x = jornadaDesde_(a), y = jornadaDesde_(b); return x < y ? -1 : x > y ? 1 : 0; }); });
   return m;
 }
 
-/** Horas da jornada no dia (legado: sábado 4h, demais dias 8h). */
+/** A linha da jornada que vale no dia (a mais recente com vigente_desde <= dia; antes de todas, a mais antiga). */
+function jornadaVigente_(lista, diaIso) {
+  if (!lista) return null;
+  if (!Array.isArray(lista)) return lista;
+  var r = lista[0] || null;
+  lista.forEach(function (j) { if (jornadaDesde_(j) <= diaIso) r = j; });
+  return r;
+}
+
+/** Horas da jornada no dia (legado: sábado 4h, demais dias 8h). j = linha ou histórico de jornadas_(). */
 function jornadaDia_(j, diaIso) {
+  j = jornadaVigente_(j, diaIso);
   var ds = diaSemana_(diaIso);
   if (!j) return ds === 6 ? 4 : 8;
   if (ds === 6) return Number(j.horas_sabado);
@@ -172,6 +195,7 @@ function calcularBruto_(filtro) {
       saldo += ds;
       if (df.paga_dia === 'SIM') pagar(df.passagem === 'SIM');
       var rot = df.chip || df.rotulo || l[I.tipo];
+      if (df.saldo_modo === 'INFORMADO' && ds < 0 && /^somar/i.test(rot)) rot = 'Tirar horas do banco';   // "Somar ... −8:00" confundia
       ajustes.push(rot + ((df.saldo_modo === 'HORAS' || df.saldo_modo === 'INFORMADO') ? ' ' + horasTxt_(ds) : ''));
     });
 
