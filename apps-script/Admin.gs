@@ -146,6 +146,52 @@ var defs = tiposAjusteMapa_();
   return 'Ajuste registrado para ' + c.nome + '.';
 }
 
+/**
+ * Ajustes que valem num dia (sem as batidas de horário), para a tela avisar antes de lançar outro.
+ * soma: true quando o ajuste mexe em horas, banco ou pagamento (os lançamentos se somam, um não troca o outro).
+ */
+function apiAdminAjustesDia(token, idColab, dia) {
+  sessao_(token, true);
+  var c = colaboradorPorId_(idColab);
+  if (!c || !/^\d{4}-\d{2}-\d{2}$/.test(dia || '')) return [];
+  var a = aba_('Batidas'), n = a.getLastRow();
+  if (n < 2) return [];
+  var B = CAB.Batidas, I = {}; B.forEach(function (h, i) { I[h] = i; });
+  var defs = tiposAjusteMapa_(), j = jornadaDia_(jornadas_()[c.id_jornada], dia);
+  return a.getRange(2, 1, n - 1, B.length).getValues().filter(function (l) {
+    return String(l[I.id_colaborador]) === String(c.id) && SEQ_TIPOS.indexOf(l[I.tipo]) < 0 && l[I.data_hora_servidor] instanceof Date &&
+      statusOk_(l[I.status]) && diaStr_(l[I.data_hora_servidor]) === dia;
+  }).map(function (l) {
+    var def = defs[l[I.tipo]];
+    return { id: String(l[I.id] || ''), texto: ajustePainel_(def, l[I.tipo], l[I.observacao], l[I.ajuste_horas], j).texto, soma: !!(def && def.horas_modo && def.saldo_modo) };
+  });
+}
+
+/** Anula um ajuste lançado errado: a linha continua na planilha, marcada como ANULADA, e deixa de contar. Batidas não entram aqui. */
+function apiAdminAnularAjuste(token, id) {
+  var adm = sessao_(token, true);
+  id = String(id || '');
+  if (!id) throw new Error('Ajuste não encontrado.');
+  var lock = LockService.getScriptLock();
+  if (!lock.tryLock(20000)) throw new Error('Sistema ocupado, tente de novo.');
+  try {
+    var a = aba_('Batidas'), n = a.getLastRow(), B = CAB.Batidas, I = {}; B.forEach(function (h, i) { I[h] = i; });
+    var dados = n > 1 ? a.getRange(2, 1, n - 1, B.length).getValues() : [];
+    for (var r = dados.length - 1; r >= 0; r--) if (String(dados[r][I.id]) === id) break;
+    if (r < 0) throw new Error('Ajuste não encontrado.');
+    var l = dados[r];
+    if (SEQ_TIPOS.indexOf(l[I.tipo]) >= 0) throw new Error('Batida de horário não se anula: lance o horário certo em Ajustar ponto.');
+    if (!statusOk_(l[I.status])) throw new Error('Esse ajuste já foi anulado.');
+    atualizarLinha_('Batidas', r + 2, { status: 'ANULADA por ' + adm.login + ' em ' + dataHoraStr_(new Date()) });
+    SpreadsheetApp.flush();
+    invalidarCalc_('Batidas');
+    log_(adm.login, 'AJUSTE_ANULADO', l[I.nome] + ' ' + diaStr_(l[I.data_hora_servidor]) + ' ' + l[I.tipo] + ' ' + l[I.ajuste_horas] + ' ' + l[I.observacao] + ' | ' + id);
+    return 'Ajuste de ' + l[I.nome] + ' anulado. Ele não conta mais.';
+  } finally {
+    lock.releaseLock();
+  }
+}
+
 function apiAdminImportar(token) {
   sessao_(token, true);
   return importarBaseAntiga();

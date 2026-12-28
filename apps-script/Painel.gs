@@ -30,7 +30,7 @@ function apiAdminHoje(token, dia) {
   var defsT = tiposAjusteMapa_(), jorn = jornadas_();
   var cols = lerObjetos_('Colaboradores').filter(function (c) { return c.login !== 'admin'; });
   var por = {};
-  cols.forEach(function (c) { por[c.id] = { id: c.id, nome: c.nome, ativo: c.ativo === 'SIM', bat: {}, recusadas: [], ajustes: [], folga: '', jornada: jornadaDia_(jorn[c.id_jornada], dia) }; });
+  cols.forEach(function (c) { por[c.id] = { id: c.id, nome: c.nome, ativo: c.ativo === 'SIM', bat: {}, recusadas: [], ajustes: [], lancamentos: [], folga: '', jornada: jornadaDia_(jorn[c.id_jornada], dia) }; });
 
   dados.forEach(function (l) {
     var d = l[I.data_hora_servidor];
@@ -47,6 +47,7 @@ function apiAdminHoje(token, dia) {
       } else {
         var aj = ajustePainel_(defsT[tipo], tipo, l[I.observacao], l[I.ajuste_horas], p.jornada);
         p.ajustes.push(aj.texto);
+        p.lancamentos.push({ id: String(l[I.id] || ''), texto: aj.texto });   // com o id a tela oferece "anular"
         if (aj.folga && p.folga !== 'BANCO') p.folga = aj.folga;
       }
     }
@@ -71,7 +72,7 @@ function apiAdminHoje(token, dia) {
         cont[p.folga === 'BANCO' ? 'folgaBanco' : 'folga']++;
       }
       return { id: p.id, nome: p.nome, status: status, situacao: situacao, entrada: b.ENTRADA || null, saidaInt: b.SAIDA_INTERVALO || null,
-        voltaInt: b.VOLTA_INTERVALO || null, saida: b.SAIDA || null, recusadas: p.recusadas, ajustes: p.ajustes };
+        voltaInt: b.VOLTA_INTERVALO || null, saida: b.SAIDA || null, recusadas: p.recusadas, ajustes: p.ajustes, lancamentos: p.lancamentos };
     })
     .sort(function (x, y) { return x.nome.localeCompare(y.nome, 'pt-BR'); });
 

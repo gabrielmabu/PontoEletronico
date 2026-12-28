@@ -13,7 +13,7 @@ const ctx = {
   LockService: { getScriptLock: () => ({ waitLock() {}, releaseLock() {} }) }
 };
 vm.createContext(ctx);
-['Util.gs', 'Ponto.gs', 'Calculo.gs', 'Ajustes.gs', 'Painel.gs'].forEach(f => vm.runInContext(fs.readFileSync(require('path').join(__dirname, '..') + '/' + f, 'utf8'), ctx, { filename: f }));
+['Util.gs', 'Ponto.gs', 'Calculo.gs', 'Ajustes.gs', 'Painel.gs', 'Admin.gs'].forEach(f => vm.runInContext(fs.readFileSync(require('path').join(__dirname, '..') + '/' + f, 'utf8'), ctx, { filename: f }));
 
 const D = (iso, hm) => new Date(iso + 'T' + hm + ':00-03:00');
 const colab = { id: 'C1', nome: 'Teste', id_jornada: 'PADRAO', salario_padrao: 1800, passagem_dia: 8.2, abono_qtd: 0, desconto_pct: '', ativo: 'SIM' };
@@ -98,6 +98,24 @@ esperarPainel('atestado', [lin('ABONAR_FALTA', QUA, '12:00', { observacao: 'ATES
 esperarPainel('desconto em dobro fica visível', [lin('ADICIONAR_BANCO', QUA, '12:00', { observacao: 'FOLGA', ajuste_horas: -8 }), lin('RETIRAR_BANCO', QUA, '12:00', { observacao: 'FOLGA' })],
   'Folga do banco', ['Tirar horas do banco -8:00 (FOLGA)', 'Folga do banco -8:24 (FOLGA)'], [1, 1, 0]);
 esperarPainel('dia trabalhado', normal, 'Saiu', [], [0, 0, 0]);
+
+// aviso de repetido e botão "anular"
+vm.runInContext(`var SpreadsheetApp = { flush: function () {} };
+  LockService = { getScriptLock: function () { return { tryLock: function () { return true; }, waitLock: function () {}, releaseLock: function () {} }; } };
+  function colaboradorPorId_(id) { return id === 'C1' ? __colab : null; }
+  function log_() {}
+  function atualizarLinha_(aba, linha, c) { __linhas[linha - 2][CAB.Batidas.indexOf('status')] = c.status; }`, ctx);
+ctx.__linhas = [lin('ADICIONAR_BANCO', QUA, '12:00', { id: 'a1', observacao: 'FOLGA', ajuste_horas: -8 }), lin('RETIRAR_BANCO', QUA, '12:00', { id: 'a2' }),
+  lin('OBSERVACAO', QUA, '12:00', { id: 'a3', observacao: 'AVISO' }), lin('ENTRADA', QUA, '08:00', { id: 'b1' }), lin('RETIRAR_BANCO', SAB, '12:00', { id: 'a4' })];
+const roda = s => { try { return vm.runInContext(s, ctx); } catch (e) { return 'ERRO: ' + e.message; } };
+const ids = () => roda(`apiAdminAjustesDia('t', 'C1', '${QUA}')`).map(x => x.id + (x.soma ? '+' : ''));
+esperar('Ajustes do dia: só os do dia, sem batidas', { v: ids() }, { v: ['a1+', 'a2+', 'a3'] });
+const saldoQua = () => roda('calcularBruto_({})').dias.filter(d => d.data === QUA)[0].saldo;
+esperar('Em dobro: desconta 16h24', { v: Math.round(saldoQua() * 100) / 100 }, { v: -16.4 });
+roda(`apiAdminAnularAjuste('t', 'a1')`);
+esperar('Anulado some da lista e do banco (fica 8h24)', { v: ids(), s: saldoQua(), n: ctx.__linhas.length }, { v: ['a2+', 'a3'], s: -8.4, n: 5 });
+esperar('Anular de novo / batida / inexistente dá erro', { v: ['a1', 'b1', 'zz', ''].map(i => String(roda(`apiAdminAnularAjuste('t', '${i}')`)).indexOf('ERRO')) }, { v: [0, 0, 0, 0] });
+esperar('Painel devolve o id para anular', { v: roda(`apiAdminHoje('t', '${QUA}')`).lista[0].lancamentos.map(x => x.id) }, { v: ['a2', 'a3'] });
 
 console.log(falhas ? falhas + ' FALHA(S)' : 'Tudo certo');
 process.exit(falhas ? 1 : 0);
