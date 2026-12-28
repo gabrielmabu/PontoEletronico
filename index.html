@@ -152,6 +152,7 @@
   .st-saiu { background:#EEF0F3; color:#4A5260; }
   .st-aus { background:var(--err-bg); color:var(--err); }
   .st-abo { background:#EAF0FB; color:#2F5AA8; }
+  .st-fbh { background:#FFF4E0; color:#9A6200; }
   .hr a { text-decoration:none; } .hr .ma { font-size:10px; color:var(--mut); }
   .explica { background:var(--vinho-claro); border-radius:12px; padding:10px 12px; font-size:13.5px; line-height:1.5; margin:8px 0 4px; }
   .explica b { color:var(--vinho); }
@@ -1626,9 +1627,10 @@ function carregarAoVivo(silencioso) {
     var c = r.contagem;
     el('vInfo').innerHTML = esc(r.semana) + (r.feriado ? ' · <b>Feriado: ' + esc(r.feriado) + '</b>' : '') +
       (r.ehHoje ? ' · atualiza sozinho a cada minuto · última atualização ' + r.atualizado : '');
-    el('vKpis').innerHTML = [['Trabalhando', c.trabalhando], ['No almoço', c.almoco], ['Já saíram', c.saiu], ['Sem registro', c.ausente], ['Abonados', c.abonado]]
+    el('vKpis').innerHTML = [['Trabalhando', c.trabalhando], ['No almoço', c.almoco], ['Já saíram', c.saiu], ['Sem registro', c.ausente],
+      ['Folga do banco', c.folgaBanco || 0], ['Folga', c.folga || 0], ['Abonados', c.abonado - (c.folgaBanco || 0) - (c.folga || 0)]]
       .map(function (k) { return '<div class="kpi"><b>' + k[1] + '</b><span>' + k[0] + '</span></div>'; }).join('');
-    var cls = { 'Trabalhando': 'st-trab', 'No almoço': 'st-alm', 'Saiu': 'st-saiu', 'Sem registro': 'st-aus', 'Abonado': 'st-abo' };
+    var cls = { 'Trabalhando': 'st-trab', 'No almoço': 'st-alm', 'Saiu': 'st-saiu', 'Sem registro': 'st-aus', 'Abonado': 'st-abo', 'Folga do banco': 'st-fbh', 'Folga': 'st-saiu' };
     var hora = function (b) {
       if (!b) return '<span class="mut">—</span>';
       return '<span class="hr">' + (b.selfie ? '<a href="' + esc(b.selfie) + '" target="_blank" title="ver selfie">' + b.hora + '</a>' : b.hora) +
@@ -1639,7 +1641,7 @@ function carregarAoVivo(silencioso) {
         var oc = p.ajustes.map(esc).concat(p.recusadas.map(function (x) {
           return '<span class="tag-al">recusada ' + x.hora + '</span> ' + esc(x.motivo) + (x.selfie ? ' <a href="' + esc(x.selfie) + '" target="_blank">foto</a>' : '');
         })).join('<br>');
-        return '<tr><td><b>' + esc(p.nome) + '</b></td><td><span class="st ' + cls[p.status] + '">' + p.status + '</span></td><td>' + hora(p.entrada) +
+        return '<tr><td><b>' + esc(p.nome) + '</b></td><td><span class="st ' + cls[p.situacao || p.status] + '">' + (p.situacao || p.status) + '</span></td><td>' + hora(p.entrada) +
           '</td><td>' + hora(p.saidaInt) + '</td><td>' + hora(p.voltaInt) + '</td><td>' + hora(p.saida) + '</td><td style="white-space:normal">' + oc +
           '</td><td><span class="lk" onclick="irAjuste(\'' + p.id + '\',\'' + r.dia + '\')">ajustar</span></td></tr>';
       }).join('');

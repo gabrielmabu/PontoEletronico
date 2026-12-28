@@ -13,7 +13,7 @@ const ctx = {
   LockService: { getScriptLock: () => ({ waitLock() {}, releaseLock() {} }) }
 };
 vm.createContext(ctx);
-['Util.gs', 'Ponto.gs', 'Calculo.gs', 'Ajustes.gs'].forEach(f => vm.runInContext(fs.readFileSync(require('path').join(__dirname, '..') + '/' + f, 'utf8'), ctx, { filename: f }));
+['Util.gs', 'Ponto.gs', 'Calculo.gs', 'Ajustes.gs', 'Painel.gs'].forEach(f => vm.runInContext(fs.readFileSync(require('path').join(__dirname, '..') + '/' + f, 'utf8'), ctx, { filename: f }));
 
 const D = (iso, hm) => new Date(iso + 'T' + hm + ':00-03:00');
 const colab = { id: 'C1', nome: 'Teste', id_jornada: 'PADRAO', salario_padrao: 1800, passagem_dia: 8.2, abono_qtd: 0, desconto_pct: '', ativo: 'SIM' };
@@ -82,6 +82,22 @@ esperar('Vigência: segunda do dia da mudança já usa a nova', dia([lin('RETIRA
 esperar('Tirar horas: rótulo diz "Tirar", não "Somar"', dia([lin('ADICIONAR_BANCO', QUA, '12:00', { ajuste_horas: -8 })], QUA), { saldo: -8, ajustes: ['Tirar horas do banco -8:00'] });
 vm.runInContext(`__jornadas = [{ id_jornada: 'PADRAO', horas_seg_sex: 8, horas_sabado: 4, horas_domingo: 8, vigente_desde: new Date('2026-12-20T12:00:00-03:00') }]`, ctx);
 esperar('Vigência: só uma linha, com data futura, vale também para trás', dia(sab(ANTES), ANTES), { saldo: 1 });
+
+// painel do dia: folga do banco não pode aparecer como "Abonado"
+vm.runInContext(`__jornadas = [{ id_jornada: 'PADRAO', horas_seg_sex: 8.4, horas_sabado: 8.4, horas_domingo: 8 }];
+  function sessao_() { return { login: 'admin' }; }`, ctx);
+function painel(linhas) { ctx.__linhas = linhas; return vm.runInContext(`apiAdminHoje('t', '${QUA}')`, ctx); }
+function esperarPainel(nome, linhas, situacao, ajustes, cont) {
+  const r = painel(linhas), p = r.lista[0];
+  esperar('Painel: ' + nome, { situacao: p.situacao, status: p.status, ajustes: p.ajustes, cont: [r.contagem.abonado, r.contagem.folgaBanco, r.contagem.folga] },
+    { situacao, ajustes, cont });
+}
+esperarPainel('folga do banco', [lin('RETIRAR_BANCO', QUA, '12:00', { observacao: 'FOLGA' })], 'Folga do banco', ['Folga do banco -8:24 (FOLGA)'], [1, 1, 0]);
+esperarPainel('folga da escala', [lin('ABONAR_FALTA', QUA, '12:00', { observacao: 'FOLGA DA ESCALA 5X2' })], 'Folga', ['Abonar falta (FOLGA DA ESCALA 5X2)'], [1, 0, 1]);
+esperarPainel('atestado', [lin('ABONAR_FALTA', QUA, '12:00', { observacao: 'ATESTADO' })], 'Abonado', ['Abonar falta (ATESTADO)'], [1, 0, 0]);
+esperarPainel('desconto em dobro fica visível', [lin('ADICIONAR_BANCO', QUA, '12:00', { observacao: 'FOLGA', ajuste_horas: -8 }), lin('RETIRAR_BANCO', QUA, '12:00', { observacao: 'FOLGA' })],
+  'Folga do banco', ['Tirar horas do banco -8:00 (FOLGA)', 'Folga do banco -8:24 (FOLGA)'], [1, 1, 0]);
+esperarPainel('dia trabalhado', normal, 'Saiu', [], [0, 0, 0]);
 
 console.log(falhas ? falhas + ' FALHA(S)' : 'Tudo certo');
 process.exit(falhas ? 1 : 0);

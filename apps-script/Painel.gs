@@ -1,5 +1,19 @@
 /** Painel ao vivo (batidas do dia) e fechamento na tela com detalhamento por colaborador. */
 
+/**
+ * Um lançamento de ajuste no painel do dia: texto (com as horas que entram/saem do banco) e o tipo de folga.
+ * folga: 'BANCO' (desconta a jornada do banco) | 'FOLGA' (dia pago sem mexer no banco, com "folga" na observação) | ''
+ */
+function ajustePainel_(def, tipo, obs, info, jornada) {
+  def = def || {};
+  var rot = def.chip || def.rotulo || NOME_TIPO[tipo] || tipo, ds = null, folga = '';
+  if (def.saldo_modo === 'INFORMADO' || (def.saldo_modo === 'HORAS' && /^(INFORMADO|NENHUMA)$/.test(def.horas_modo))) ds = Number(info) || 0;
+  else if (def.saldo_modo === 'HORAS' && def.horas_modo === 'NEG_JORNADA') { ds = -jornada; folga = 'BANCO'; }
+  else if (def.saldo_modo === 'ZERO' && def.paga_dia === 'SIM' && /^folga/i.test(String(obs || '').trim())) folga = 'FOLGA';
+  if (def.saldo_modo === 'INFORMADO' && ds < 0 && /^somar/i.test(rot)) rot = 'Tirar horas do banco';   // igual ao espelho
+  return { texto: rot + (ds === null ? '' : ' ' + horasTxt_(ds)) + (obs ? ' (' + obs + ')' : ''), folga: folga };
+}
+
 /** Batidas de um dia ('yyyy-MM-dd'), agrupadas por colaborador ativo. */
 function apiAdminHoje(token, dia) {
   sessao_(token, true);
@@ -13,10 +27,10 @@ function apiAdminHoje(token, dia) {
   var ini = dia === hoje ? Math.max(2, n - 800) : 2;
   var dados = n >= 2 ? a.getRange(ini, 1, n - ini + 1, B.length).getValues() : [];
 
-  var defsT = tiposAjusteMapa_();
+  var defsT = tiposAjusteMapa_(), jorn = jornadas_();
   var cols = lerObjetos_('Colaboradores').filter(function (c) { return c.login !== 'admin'; });
   var por = {};
-  cols.forEach(function (c) { por[c.id] = { id: c.id, nome: c.nome, ativo: c.ativo === 'SIM', bat: {}, recusadas: [], ajustes: [] }; });
+  cols.forEach(function (c) { por[c.id] = { id: c.id, nome: c.nome, ativo: c.ativo === 'SIM', bat: {}, recusadas: [], ajustes: [], folga: '', jornada: jornadaDia_(jorn[c.id_jornada], dia) }; });
 
   dados.forEach(function (l) {
     var d = l[I.data_hora_servidor];
@@ -30,11 +44,15 @@ function apiAdminHoje(token, dia) {
     } else if (statusOk_(st)) {
       if (SEQ_TIPOS.indexOf(tipo) >= 0) {
         if (!p.bat[tipo]) p.bat[tipo] = { hora: horaStr_(d), selfie: l[I.link_selfie], dist: l[I.distancia_loja_m], origem: String(l[I.origem] || '') };
-      } else p.ajustes.push(((defsT[tipo] && (defsT[tipo].chip || defsT[tipo].rotulo)) || NOME_TIPO[tipo] || tipo) + (l[I.observacao] ? ' (' + l[I.observacao] + ')' : ''));
+      } else {
+        var aj = ajustePainel_(defsT[tipo], tipo, l[I.observacao], l[I.ajuste_horas], p.jornada);
+        p.ajustes.push(aj.texto);
+        if (aj.folga && p.folga !== 'BANCO') p.folga = aj.folga;
+      }
     }
   });
 
-  var cont = { trabalhando: 0, almoco: 0, saiu: 0, ausente: 0, abonado: 0 };
+  var cont = { trabalhando: 0, almoco: 0, saiu: 0, ausente: 0, abonado: 0, folgaBanco: 0, folga: 0 };
   var lista = Object.keys(por).map(function (id) { return por[id]; })
     .filter(function (p) { return p.ativo || Object.keys(p.bat).length || p.recusadas.length; })
     .map(function (p) {
@@ -46,7 +64,13 @@ function apiAdminHoje(token, dia) {
       else status = 'Sem registro';
       var k = { 'Saiu': 'saiu', 'No almoço': 'almoco', 'Trabalhando': 'trabalhando', 'Abonado': 'abonado', 'Sem registro': 'ausente' }[status];
       cont[k]++;
-      return { id: p.id, nome: p.nome, status: status, entrada: b.ENTRADA || null, saidaInt: b.SAIDA_INTERVALO || null,
+      // "status" e "abonado" continuam iguais (app antigo em cache); a tela nova usa "situacao" e as contagens de folga.
+      var situacao = status;
+      if (status === 'Abonado' && p.folga) {
+        situacao = p.folga === 'BANCO' ? 'Folga do banco' : 'Folga';
+        cont[p.folga === 'BANCO' ? 'folgaBanco' : 'folga']++;
+      }
+      return { id: p.id, nome: p.nome, status: status, situacao: situacao, entrada: b.ENTRADA || null, saidaInt: b.SAIDA_INTERVALO || null,
         voltaInt: b.VOLTA_INTERVALO || null, saida: b.SAIDA || null, recusadas: p.recusadas, ajustes: p.ajustes };
     })
     .sort(function (x, y) { return x.nome.localeCompare(y.nome, 'pt-BR'); });
